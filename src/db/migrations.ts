@@ -1,0 +1,54 @@
+import Database from 'better-sqlite3';
+
+export function runMigrations(db: Database.Database): void {
+  // Create games table with chat_id for per-chat wishlists
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS games (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      itad_id TEXT,
+      cheapshark_id TEXT,
+      platform TEXT DEFAULT 'pc',
+      added_by TEXT,
+      added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(chat_id, itad_id)
+    )
+  `);
+
+  // Create prices table (history)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS prices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      game_id INTEGER NOT NULL,
+      store TEXT NOT NULL,
+      price REAL NOT NULL,
+      currency TEXT DEFAULT 'EUR',
+      url TEXT,
+      checked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+    )
+  `);
+
+  // Create last_prices table (for comparison)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS last_prices (
+      game_id INTEGER NOT NULL,
+      store TEXT NOT NULL,
+      price REAL NOT NULL,
+      PRIMARY KEY (game_id, store),
+      FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
+    )
+  `);
+
+  // Create indexes for better query performance
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_games_chat_id ON games(chat_id);
+    CREATE INDEX IF NOT EXISTS idx_games_itad_id ON games(itad_id);
+    CREATE INDEX IF NOT EXISTS idx_games_name ON games(name);
+    CREATE INDEX IF NOT EXISTS idx_prices_game_id ON prices(game_id);
+    CREATE INDEX IF NOT EXISTS idx_prices_checked_at ON prices(checked_at);
+  `);
+
+  console.log('Database migrations completed successfully');
+}
