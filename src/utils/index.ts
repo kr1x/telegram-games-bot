@@ -115,3 +115,45 @@ export class ExpiringMap<K, V> {
 export function escapeSqlLike(str: string): string {
   return str.replace(/[%_\\]/g, '\\$&');
 }
+
+/**
+ * Input validation result
+ */
+export interface ValidationResult {
+  valid: boolean;
+  sanitized: string;
+  error?: string;
+}
+
+/**
+ * Validate and sanitize a game name input
+ * - Trims whitespace
+ * - Validates length (1-200 characters)
+ * - Removes control characters
+ * - Ensures no null bytes or other dangerous characters
+ */
+export function validateGameName(input: string | undefined): ValidationResult {
+  if (!input) {
+    return { valid: false, sanitized: '', error: 'Spielname darf nicht leer sein.' };
+  }
+
+  // Remove control characters and null bytes
+  let sanitized = input.replace(/[\x00-\x1F\x7F]/g, '').trim();
+
+  // Check for empty after sanitization
+  if (sanitized.length === 0) {
+    return { valid: false, sanitized: '', error: 'Spielname darf nicht leer sein.' };
+  }
+
+  // Check minimum length
+  if (sanitized.length < 1) {
+    return { valid: false, sanitized: '', error: 'Spielname muss mindestens 1 Zeichen haben.' };
+  }
+
+  // Check maximum length (reasonable limit for game names)
+  if (sanitized.length > 200) {
+    return { valid: false, sanitized: '', error: 'Spielname darf maximal 200 Zeichen haben.' };
+  }
+
+  return { valid: true, sanitized };
+}

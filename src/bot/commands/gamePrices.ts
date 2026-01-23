@@ -2,7 +2,7 @@ import TelegramBot from 'node-telegram-bot-api';
 import { getItadService } from '../../services/itad';
 import { getCheapSharkService } from '../../services/cheapshark';
 import { searchGamesByName } from '../../db/database';
-import { ExpiringMap, formatPrice, escapeMarkdown } from '../../utils';
+import { ExpiringMap, formatPrice, escapeMarkdown, validateGameName } from '../../utils';
 import type { Game, PriceInfo } from '../../types';
 
 // Auto-expire pending queries after 5 minutes
@@ -12,14 +12,18 @@ export function registerGamePricesCommand(bot: TelegramBot): void {
   bot.onText(/\/game_prices(?:\s+(.+))?/, async (msg, match) => {
     const chatId = msg.chat.id;
     const chatIdStr = chatId.toString();
-    const gameName = match?.[1]?.trim();
+    const rawGameName = match?.[1];
 
-    if (!gameName) {
-      bot.sendMessage(chatId, 'Bitte gib einen Spielnamen an.\nBeispiel: `/game_prices Elden Ring`', {
+    // Validate and sanitize input
+    const validation = validateGameName(rawGameName);
+    if (!validation.valid) {
+      bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/game_prices Elden Ring\``, {
         parse_mode: 'Markdown',
       });
       return;
     }
+
+    const gameName = validation.sanitized;
 
     try {
       // First check if the game is on this chat's wishlist
@@ -27,7 +31,7 @@ export function registerGamePricesCommand(bot: TelegramBot): void {
 
       if (matchingGames.length === 0) {
         // Game not on wishlist, search ITAD directly
-        bot.sendMessage(chatId, `🔍 Suche Preise für "${gameName}"...`);
+        bot.sendMessage(chatId, `🔍 Suche Preise für "${escapeMarkdown(gameName)}"...`, { parse_mode: 'Markdown' });
 
         const itadService = getItadService();
         const searchResults = await itadService.searchGames(gameName);

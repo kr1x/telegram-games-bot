@@ -91,11 +91,4 @@ export interface CheapSharkDeal {
   savings: string;
 }
 
-export interface Config {
-  telegramBotToken: string;
-  itadClientId: string;
-  itadClientSecret: string;
-  checkIntervalHours: number;
-  region: string;
-  currency: string;
-}
+// Config interface is defined locally in src/index.ts as it's only used there

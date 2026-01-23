@@ -46,7 +46,6 @@ cp .env.example .env
 4. `.env` Datei anpassen:
 ```env
 TELEGRAM_BOT_TOKEN=your_bot_token_here
-TELEGRAM_CHANNEL_ID=@your_channel_or_chat_id
 ITAD_API_KEY=your_itad_api_key_here
 CHECK_INTERVAL_HOURS=1
 REGION=DE

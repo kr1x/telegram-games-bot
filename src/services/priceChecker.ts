@@ -156,13 +156,42 @@ async function sendMessageToChat(chatId: string, message: string): Promise<void>
 
 let cronJob: cron.ScheduledTask | null = null;
 
+/**
+ * Build a valid cron expression for the given interval in hours.
+ * Cron hour field is 0-23, so we need to handle intervals appropriately.
+ */
+function buildCronExpression(intervalHours: number): string {
+  // Validate and clamp interval to valid range
+  const validInterval = Math.max(1, Math.min(24, Math.floor(intervalHours)));
+
+  if (validInterval === 24) {
+    // Run once daily at midnight
+    return '0 0 * * *';
+  }
+
+  // For intervals 1-23, use step notation
+  // e.g., "0 */1 * * *" runs every hour, "0 */6 * * *" runs every 6 hours
+  return `0 */${validInterval} * * *`;
+}
+
 export function startPriceChecker(intervalHours: number = 1): void {
   if (cronJob) {
     console.log('Price checker already running');
     return;
   }
 
-  const cronExpression = `0 */${intervalHours} * * *`;
+  // Validate interval
+  if (!Number.isFinite(intervalHours) || intervalHours < 1) {
+    console.warn(`Invalid interval ${intervalHours}, defaulting to 1 hour`);
+    intervalHours = 1;
+  }
+
+  if (intervalHours > 24) {
+    console.warn(`Interval ${intervalHours} exceeds 24 hours, clamping to 24`);
+    intervalHours = 24;
+  }
+
+  const cronExpression = buildCronExpression(intervalHours);
 
   cronJob = cron.schedule(cronExpression, async () => {
     console.log(`Running scheduled price check at ${new Date().toISOString()}`);
@@ -181,7 +210,8 @@ export function startPriceChecker(intervalHours: number = 1): void {
     }
   });
 
-  console.log(`Price checker started. Running every ${intervalHours} hour(s).`);
+  const displayInterval = intervalHours === 24 ? 'once daily' : `every ${Math.floor(intervalHours)} hour(s)`;
+  console.log(`Price checker started. Running ${displayInterval}.`);
 }
 
 export function stopPriceChecker(): void {

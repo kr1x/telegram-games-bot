@@ -1,6 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { removeGame, searchGamesByName } from '../../db/database';
-import { ExpiringMap } from '../../utils';
+import { ExpiringMap, validateGameName, escapeMarkdown } from '../../utils';
 import type { Game } from '../../types';
 
 // Auto-expire pending removals after 5 minutes
@@ -10,21 +10,25 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
   bot.onText(/\/remove_game(?:\s+(.+))?/, async (msg, match) => {
     const chatId = msg.chat.id;
     const chatIdStr = chatId.toString();
-    const gameName = match?.[1]?.trim();
+    const rawGameName = match?.[1];
 
-    if (!gameName) {
-      bot.sendMessage(chatId, 'Bitte gib einen Spielnamen an.\nBeispiel: `/remove_game Elden Ring`', {
+    // Validate and sanitize input
+    const validation = validateGameName(rawGameName);
+    if (!validation.valid) {
+      bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/remove_game Elden Ring\``, {
         parse_mode: 'Markdown',
       });
       return;
     }
+
+    const gameName = validation.sanitized;
 
     try {
       // Search for the game in this chat's wishlist
       const matchingGames = searchGamesByName(chatIdStr, gameName);
 
       if (matchingGames.length === 0) {
-        bot.sendMessage(chatId, `❌ Kein Spiel mit dem Namen "${gameName}" auf der Wunschliste gefunden.`);
+        bot.sendMessage(chatId, `❌ Kein Spiel mit dem Namen "${escapeMarkdown(gameName)}" auf der Wunschliste gefunden.`, { parse_mode: 'Markdown' });
         return;
       }
 

@@ -1,7 +1,7 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { getItadService } from '../../services/itad';
 import { addGame, getGameByItadId, getGameByName } from '../../db/database';
-import { ExpiringMap, escapeMarkdown } from '../../utils';
+import { ExpiringMap, escapeMarkdown, validateGameName } from '../../utils';
 import type { ITADSearchResult } from '../../types';
 
 interface PendingSelection {
@@ -19,19 +19,23 @@ export function registerAddGameCommand(bot: TelegramBot): void {
     const chatId = msg.chat.id;
     const chatIdStr = chatId.toString();
     const userId = msg.from?.id.toString() || 'unknown';
-    const gameName = match?.[1]?.trim();
+    const rawGameName = match?.[1];
 
-    if (!gameName) {
-      bot.sendMessage(chatId, 'Bitte gib einen Spielnamen an.\nBeispiel: `/add_game Elden Ring`', {
+    // Validate and sanitize input
+    const validation = validateGameName(rawGameName);
+    if (!validation.valid) {
+      bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/add_game Elden Ring\``, {
         parse_mode: 'Markdown',
       });
       return;
     }
 
+    const gameName = validation.sanitized;
+
     try {
       const itadService = getItadService();
 
-      bot.sendMessage(chatId, `🔍 Suche nach "${gameName}"...`);
+      bot.sendMessage(chatId, `🔍 Suche nach "${escapeMarkdown(gameName)}"...`, { parse_mode: 'Markdown' });
 
       const searchResults = await itadService.searchGames(gameName);
 

@@ -25,10 +25,20 @@ function loadConfig(): Config {
     throw new Error('ITAD_API_KEY is required');
   }
 
+  // Parse and validate check interval
+  const parsedInterval = parseInt(process.env.CHECK_INTERVAL_HOURS || '1', 10);
+  const checkIntervalHours = Number.isFinite(parsedInterval) && parsedInterval >= 1
+    ? Math.min(parsedInterval, 24)
+    : 1;
+
+  if (parsedInterval !== checkIntervalHours) {
+    console.warn(`CHECK_INTERVAL_HOURS (${process.env.CHECK_INTERVAL_HOURS}) adjusted to ${checkIntervalHours}`);
+  }
+
   return {
     telegramBotToken,
     itadApiKey,
-    checkIntervalHours: parseInt(process.env.CHECK_INTERVAL_HOURS || '1', 10),
+    checkIntervalHours,
     region: process.env.REGION || 'DE',
     currency: process.env.CURRENCY || 'EUR',
   };

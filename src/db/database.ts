@@ -41,7 +41,11 @@ export function addGame(
   `);
   const result = stmt.run(chatId, name, itadId, cheapsharkId, platform, addedBy);
 
-  return getGameById(result.lastInsertRowid as number)!;
+  const game = getGameById(result.lastInsertRowid as number);
+  if (!game) {
+    throw new Error(`Failed to retrieve game after insert (id: ${result.lastInsertRowid})`);
+  }
+  return game;
 }
 
 export function getGameById(id: number): Game | null {
