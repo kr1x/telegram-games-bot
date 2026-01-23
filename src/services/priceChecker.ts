@@ -4,84 +4,135 @@ import { getCheapSharkService } from './cheapshark';
 import {
   getAllGames,
   addPrice,
-  getAllLastPrices,
-  upsertLastPrice,
+  getGameTracking,
+  upsertGameTracking,
 } from '../db/database';
 import { getBot } from '../bot/bot';
-import { formatPrice, escapeMarkdown, sleep, splitMessage } from '../utils';
-import type { Game, PriceInfo, PriceDrop } from '../types';
+import { formatPrice, escapeMarkdown, sleep, splitMessage, getSteamPrice, getCheapestPrice } from '../utils';
+import type { Game, PriceInfo, PriceChange, GamePriceChangeResult } from '../types';
 
 const DELAY_BETWEEN_GAMES_MS = 2000;
 
-export async function checkPricesForGame(game: Game): Promise<PriceDrop[]> {
-  const priceDrops: PriceDrop[] = [];
+export async function checkPricesForGame(game: Game): Promise<GamePriceChangeResult> {
+  const changes: PriceChange[] = [];
+  let allPrices: PriceInfo[] = [];
 
   try {
-    let prices: PriceInfo[] = [];
-
     if (game.itad_id) {
       const itadService = getItadService();
-      prices = await itadService.getPricesForGame(game.itad_id);
+      allPrices = await itadService.getPricesForGame(game.itad_id);
     }
 
-    if (prices.length === 0 && game.cheapshark_id) {
+    if (allPrices.length === 0 && game.cheapshark_id) {
       const cheapSharkService = getCheapSharkService();
-      prices = await cheapSharkService.getPricesForGame(game.cheapshark_id);
+      allPrices = await cheapSharkService.getPricesForGame(game.cheapshark_id);
     }
 
-    if (prices.length === 0) {
+    if (allPrices.length === 0) {
       console.log(`No prices found for ${game.name}`);
-      return priceDrops;
+      return { changes, currentCheapest: null, currentSteam: null };
     }
 
-    const lastPrices = getAllLastPrices(game.id);
-    const lastPriceMap = new Map(lastPrices.map((lp) => [lp.store, lp.price]));
-
-    for (const priceInfo of prices) {
-      const lastPrice = lastPriceMap.get(priceInfo.store);
-
+    // Store all prices in history
+    for (const priceInfo of allPrices) {
       addPrice(game.id, priceInfo.store, priceInfo.price, priceInfo.currency, priceInfo.url);
+    }
 
-      if (lastPrice !== undefined && priceInfo.price < lastPrice) {
-        const percentOff = Math.round(((lastPrice - priceInfo.price) / lastPrice) * 100);
+    // Get current cheapest and Steam prices
+    const currentCheapest = getCheapestPrice(allPrices);
+    const currentSteam = getSteamPrice(allPrices);
 
-        priceDrops.push({
+    // Get last tracked prices
+    const tracking = getGameTracking(game.id);
+
+    // Check if cheapest price changed
+    if (currentCheapest) {
+      const cheapestChanged = tracking === null ||
+        tracking.cheapest_price === null ||
+        tracking.cheapest_price !== currentCheapest.price ||
+        tracking.cheapest_store !== currentCheapest.store;
+
+      if (cheapestChanged && tracking !== null && tracking.cheapest_price !== null) {
+        changes.push({
           game,
-          store: priceInfo.store,
-          oldPrice: lastPrice,
-          newPrice: priceInfo.price,
-          currency: priceInfo.currency,
-          url: priceInfo.url,
-          percentOff,
+          type: 'cheapest',
+          oldPrice: tracking.cheapest_price,
+          newPrice: currentCheapest.price,
+          oldStore: tracking.cheapest_store || undefined,
+          newStore: currentCheapest.store,
+          currency: currentCheapest.currency,
+          url: currentCheapest.url,
         });
       }
-
-      upsertLastPrice(game.id, priceInfo.store, priceInfo.price);
     }
+
+    // Check if Steam price changed
+    if (currentSteam) {
+      const steamChanged = tracking === null ||
+        tracking.steam_price === null ||
+        tracking.steam_price !== currentSteam.price;
+
+      if (steamChanged && tracking !== null && tracking.steam_price !== null) {
+        changes.push({
+          game,
+          type: 'steam',
+          oldPrice: tracking.steam_price,
+          newPrice: currentSteam.price,
+          newStore: currentSteam.store,
+          currency: currentSteam.currency,
+          url: currentSteam.url,
+        });
+      }
+    }
+
+    // Update tracking with current values
+    upsertGameTracking(
+      game.id,
+      currentCheapest?.price ?? null,
+      currentCheapest?.store ?? null,
+      currentSteam?.price ?? null
+    );
+
   } catch (error) {
     console.error(`Error checking prices for ${game.name}:`, error);
   }
 
-  return priceDrops;
+  return {
+    changes,
+    currentCheapest: getCheapestPrice(allPrices),
+    currentSteam: getSteamPrice(allPrices),
+  };
 }
 
-export async function checkAllPrices(): Promise<Map<string, PriceDrop[]>> {
+interface GameChangeWithPrices {
+  changes: PriceChange[];
+  currentCheapest: PriceInfo | null;
+  currentSteam: PriceInfo | null;
+  gameId: number;
+}
+
+export async function checkAllPrices(): Promise<Map<string, GameChangeWithPrices[]>> {
   console.log('Starting price check...');
 
   const games = getAllGames();
-  const dropsByChat = new Map<string, PriceDrop[]>();
+  const changesByChat = new Map<string, GameChangeWithPrices[]>();
 
   for (let i = 0; i < games.length; i++) {
     const game = games[i];
     console.log(`Checking prices for ${game.name} (${i + 1}/${games.length})`);
 
-    const drops = await checkPricesForGame(game);
+    const result = await checkPricesForGame(game);
 
-    if (drops.length > 0) {
+    if (result.changes.length > 0) {
       const chatId = game.chat_id;
-      const existing = dropsByChat.get(chatId) || [];
-      existing.push(...drops);
-      dropsByChat.set(chatId, existing);
+      const existing = changesByChat.get(chatId) || [];
+      existing.push({
+        changes: result.changes,
+        currentCheapest: result.currentCheapest,
+        currentSteam: result.currentSteam,
+        gameId: game.id
+      });
+      changesByChat.set(chatId, existing);
     }
 
     if (i < games.length - 1) {
@@ -89,41 +140,72 @@ export async function checkAllPrices(): Promise<Map<string, PriceDrop[]>> {
     }
   }
 
-  console.log(`Price check completed. Found drops in ${dropsByChat.size} chats.`);
-  return dropsByChat;
+  console.log(`Price check completed. Found changes in ${changesByChat.size} chats.`);
+  return changesByChat;
 }
 
-export function formatPriceDropMessage(drops: PriceDrop[]): string {
-  if (drops.length === 0) return '';
-
-  const dropsByGame = new Map<number, PriceDrop[]>();
-  for (const drop of drops) {
-    const existing = dropsByGame.get(drop.game.id) || [];
-    existing.push(drop);
-    dropsByGame.set(drop.game.id, existing);
-  }
+export function formatPriceChangeMessage(gameChangesWithPrices: GameChangeWithPrices[]): string {
+  if (gameChangesWithPrices.length === 0) return '';
 
   const messages: string[] = [];
 
-  for (const [, gameDrops] of dropsByGame) {
-    const gameName = gameDrops[0].game.name;
-    let message = `*🎮 Preissenkung: ${escapeMarkdown(gameName)}*\n\n`;
+  for (const { changes, currentCheapest, currentSteam } of gameChangesWithPrices) {
+    if (changes.length === 0) continue;
 
-    gameDrops.sort((a, b) => b.percentOff - a.percentOff);
+    const gameName = changes[0].game.name;
+    let message = `*🎮 Preisänderung: ${escapeMarkdown(gameName)}*\n\n`;
 
-    for (const drop of gameDrops) {
-      const oldPriceStr = formatPrice(drop.oldPrice, drop.currency);
-      const newPriceStr = formatPrice(drop.newPrice, drop.currency);
+    // Show what changed
+    for (const change of changes) {
+      const oldPriceStr = change.oldPrice !== null ? formatPrice(change.oldPrice, change.currency) : 'N/A';
+      const newPriceStr = formatPrice(change.newPrice, change.currency);
 
-      message += `💰 *${escapeMarkdown(drop.store)}*: ${oldPriceStr} → ${newPriceStr} (-${drop.percentOff}%)\n`;
+      if (change.type === 'cheapest') {
+        const direction = change.oldPrice !== null && change.newPrice < change.oldPrice ? '📉' : '📈';
+        const storeChanged = change.oldStore && change.oldStore !== change.newStore;
+
+        if (storeChanged) {
+          message += `${direction} *Günstigster:* ${oldPriceStr} → ${newPriceStr}\n`;
+          message += `   Store: ${escapeMarkdown(change.oldStore!)} → ${escapeMarkdown(change.newStore)}\n`;
+        } else {
+          message += `${direction} *Günstigster (${escapeMarkdown(change.newStore)}):* ${oldPriceStr} → ${newPriceStr}\n`;
+        }
+      } else {
+        const direction = change.oldPrice !== null && change.newPrice < change.oldPrice ? '📉' : '📈';
+        message += `${direction} *Steam:* ${oldPriceStr} → ${newPriceStr}\n`;
+      }
     }
 
-    const bestDeal = gameDrops.reduce((best, current) =>
-      current.newPrice < best.newPrice ? current : best
-    );
+    // Show current status
+    message += '\n*📊 Aktuell:*\n';
 
-    if (bestDeal.url) {
-      message += `\n🔗 [Zum besten Deal](${bestDeal.url})`;
+    if (currentCheapest) {
+      const cheapestPriceStr = formatPrice(currentCheapest.price, currentCheapest.currency);
+      const steamIsCheapest = currentSteam && currentCheapest.store === currentSteam.store;
+
+      if (steamIsCheapest) {
+        message += `🎮 *Steam:* ${cheapestPriceStr} ⭐ günstigster!\n`;
+      } else {
+        message += `💰 *Günstigster:* ${cheapestPriceStr} @ ${escapeMarkdown(currentCheapest.store)}\n`;
+
+        if (currentSteam) {
+          const steamPriceStr = formatPrice(currentSteam.price, currentSteam.currency);
+          const diff = currentSteam.price - currentCheapest.price;
+          const diffStr = diff > 0 ? ` (+${formatPrice(diff, currentCheapest.currency)})` : '';
+          message += `🎮 *Steam:* ${steamPriceStr}${diffStr}\n`;
+        } else {
+          message += `🎮 *Steam:* nicht verfügbar\n`;
+        }
+      }
+    }
+
+    // Links
+    if (currentCheapest?.url) {
+      message += `\n🔗 [Zum besten Deal](${currentCheapest.url})`;
+    }
+
+    if (currentSteam?.url && currentSteam.store !== currentCheapest?.store) {
+      message += `\n🎮 [Zu Steam](${currentSteam.url})`;
     }
 
     messages.push(message);
@@ -197,11 +279,11 @@ export function startPriceChecker(intervalHours: number = 1): void {
     console.log(`Running scheduled price check at ${new Date().toISOString()}`);
 
     try {
-      const dropsByChat = await checkAllPrices();
+      const changesByChat = await checkAllPrices();
 
-      for (const [chatId, drops] of dropsByChat) {
-        if (drops.length > 0) {
-          const message = formatPriceDropMessage(drops);
+      for (const [chatId, gameChanges] of changesByChat) {
+        if (gameChanges.length > 0) {
+          const message = formatPriceChangeMessage(gameChanges);
           await sendMessageToChat(chatId, message);
         }
       }
@@ -226,18 +308,19 @@ export async function runManualPriceCheck(): Promise<void> {
   console.log('Running manual price check...');
 
   try {
-    const dropsByChat = await checkAllPrices();
+    const changesByChat = await checkAllPrices();
 
-    for (const [chatId, drops] of dropsByChat) {
-      if (drops.length > 0) {
-        const message = formatPriceDropMessage(drops);
+    for (const [chatId, gameChanges] of changesByChat) {
+      if (gameChanges.length > 0) {
+        const message = formatPriceChangeMessage(gameChanges);
         await sendMessageToChat(chatId, message);
-        console.log(`Sent notification to chat ${chatId} for ${drops.length} price drops`);
+        const totalChanges = gameChanges.reduce((sum, gc) => sum + gc.changes.length, 0);
+        console.log(`Sent notification to chat ${chatId} for ${totalChanges} price changes`);
       }
     }
 
-    if (dropsByChat.size === 0) {
-      console.log('No price drops found');
+    if (changesByChat.size === 0) {
+      console.log('No price changes found');
     }
   } catch (error) {
     console.error('Error in manual price check:', error);

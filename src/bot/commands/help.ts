@@ -1,8 +1,12 @@
 import TelegramBot from 'node-telegram-bot-api';
+import { deleteMessageLater, deleteMessageNow } from '../../utils';
 
 export function registerHelpCommand(bot: TelegramBot): void {
-  bot.onText(/\/help/, (msg) => {
+  bot.onText(/\/help/, async (msg) => {
     const chatId = msg.chat.id;
+
+    // Delete user's command message
+    deleteMessageNow(bot, chatId, msg.message_id);
 
     const helpText = `
 *Telegram Games Price Bot*
@@ -24,12 +28,16 @@ Ich überwache Spielepreise und benachrichtige dich bei Preissenkungen!
 *Hinweis:* Preise werden stündlich überprüft. Bei Preissenkungen erhältst du automatisch eine Benachrichtigung!
     `.trim();
 
-    bot.sendMessage(chatId, helpText, { parse_mode: 'Markdown' });
+    const helpMsg = await bot.sendMessage(chatId, helpText, { parse_mode: 'Markdown' });
+    deleteMessageLater(bot, chatId, helpMsg.message_id);
   });
 
   // Also respond to /start with help
-  bot.onText(/\/start/, (msg) => {
+  bot.onText(/\/start/, async (msg) => {
     const chatId = msg.chat.id;
+
+    // Delete user's command message
+    deleteMessageNow(bot, chatId, msg.message_id);
 
     const welcomeText = `
 Willkommen beim *Games Price Bot*!
@@ -39,19 +47,24 @@ Ich helfe dir dabei, die besten Spielepreise zu finden und informiere dich autom
 Nutze /help um alle verfügbaren Befehle zu sehen.
     `.trim();
 
-    bot.sendMessage(chatId, welcomeText, { parse_mode: 'Markdown' });
+    const welcomeMsg = await bot.sendMessage(chatId, welcomeText, { parse_mode: 'Markdown' });
+    deleteMessageLater(bot, chatId, welcomeMsg.message_id);
   });
 
   // Show chat ID for configuration
-  bot.onText(/\/chatid/, (msg) => {
+  bot.onText(/\/chatid/, async (msg) => {
     const chatId = msg.chat.id;
     const chatType = msg.chat.type;
     const chatTitle = msg.chat.title || 'Privater Chat';
 
-    bot.sendMessage(
+    // Delete user's command message
+    deleteMessageNow(bot, chatId, msg.message_id);
+
+    const chatIdMsg = await bot.sendMessage(
       chatId,
-      `*Chat-Info*\n\nID: \`${chatId}\`\nTyp: ${chatType}\nName: ${chatTitle}\n\nKopiere die ID in deine .env Datei als TELEGRAM\\_CHANNEL\\_ID`,
+      `*Chat-Info*\n\nID: \`${chatId}\`\nTyp: ${chatType}\nName: ${chatTitle}`,
       { parse_mode: 'Markdown' }
     );
+    deleteMessageLater(bot, chatId, chatIdMsg.message_id);
   });
 }

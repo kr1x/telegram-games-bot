@@ -43,6 +43,30 @@ export interface PriceDrop {
   percentOff: number;
 }
 
+export interface GamePriceTracking {
+  game_id: number;
+  cheapest_price: number | null;
+  cheapest_store: string | null;
+  steam_price: number | null;
+}
+
+export interface PriceChange {
+  game: Game;
+  type: 'cheapest' | 'steam';
+  oldPrice: number | null;
+  newPrice: number;
+  oldStore?: string;
+  newStore: string;
+  currency: string;
+  url: string;
+}
+
+export interface GamePriceChangeResult {
+  changes: PriceChange[];
+  currentCheapest: PriceInfo | null;
+  currentSteam: PriceInfo | null;
+}
+
 export interface ITADSearchResult {
   id: string;
   title: string;

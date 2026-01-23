@@ -50,5 +50,15 @@ export function runMigrations(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_prices_checked_at ON prices(checked_at);
   `);
 
+  // Create game_price_tracking table for tracking cheapest and Steam prices
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_price_tracking (
+      game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+      cheapest_price REAL,
+      cheapest_store TEXT,
+      steam_price REAL
+    )
+  `);
+
   console.log('Database migrations completed successfully');
 }

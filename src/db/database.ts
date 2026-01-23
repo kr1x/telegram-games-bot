@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import { runMigrations } from './migrations';
 import { escapeSqlLike } from '../utils';
-import type { Game, LastPrice, Price } from '../types';
+import type { Game, GamePriceTracking, LastPrice, Price } from '../types';
 
 const DB_PATH = path.join(process.cwd(), 'games.db');
 
@@ -165,4 +165,29 @@ export function deleteLastPrices(gameId: number): void {
   const database = getDatabase();
   const stmt = database.prepare('DELETE FROM last_prices WHERE game_id = ?');
   stmt.run(gameId);
+}
+
+// Game price tracking operations (for cheapest/Steam price notifications)
+export function getGameTracking(gameId: number): GamePriceTracking | null {
+  const database = getDatabase();
+  const stmt = database.prepare('SELECT * FROM game_price_tracking WHERE game_id = ?');
+  return stmt.get(gameId) as GamePriceTracking | null;
+}
+
+export function upsertGameTracking(
+  gameId: number,
+  cheapestPrice: number | null,
+  cheapestStore: string | null,
+  steamPrice: number | null
+): void {
+  const database = getDatabase();
+  const stmt = database.prepare(`
+    INSERT INTO game_price_tracking (game_id, cheapest_price, cheapest_store, steam_price)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(game_id) DO UPDATE SET
+      cheapest_price = excluded.cheapest_price,
+      cheapest_store = excluded.cheapest_store,
+      steam_price = excluded.steam_price
+  `);
+  stmt.run(gameId, cheapestPrice, cheapestStore, steamPrice);
 }

@@ -2,6 +2,101 @@
  * Shared utility functions
  */
 
+import TelegramBot from 'node-telegram-bot-api';
+import type { PriceInfo } from '../types';
+
+/** Default delay before deleting final messages (1 minute) */
+export const AUTO_DELETE_DELAY_MS = 60 * 1000;
+
+/** Steam store name variations to match */
+const STEAM_STORE_NAMES = ['steam', 'Steam'];
+
+/**
+ * Extract Steam price from a list of prices
+ */
+export function getSteamPrice(prices: PriceInfo[]): PriceInfo | null {
+  return prices.find(p => STEAM_STORE_NAMES.includes(p.store)) || null;
+}
+
+/**
+ * Get the cheapest price (first in sorted array)
+ */
+export function getCheapestPrice(prices: PriceInfo[]): PriceInfo | null {
+  return prices.length > 0 ? prices[0] : null;
+}
+
+/**
+ * Format price comparison between cheapest and Steam
+ */
+export function formatPriceComparison(
+  cheapest: PriceInfo | null,
+  steam: PriceInfo | null,
+  currency: string = 'EUR'
+): string {
+  if (!cheapest && !steam) {
+    return '❓ Keine Preise verfügbar';
+  }
+
+  const lines: string[] = [];
+
+  if (cheapest) {
+    const priceStr = formatPrice(cheapest.price, cheapest.currency);
+    const cutStr = cheapest.cut && cheapest.cut > 0 ? ` (-${cheapest.cut}%)` : '';
+    lines.push(`💰 *Günstigster:* ${priceStr}${cutStr} @ ${escapeMarkdown(cheapest.store)}`);
+  }
+
+  if (steam) {
+    const priceStr = formatPrice(steam.price, steam.currency);
+    const cutStr = steam.cut && steam.cut > 0 ? ` (-${steam.cut}%)` : '';
+
+    // Show price difference if both exist and Steam is more expensive
+    if (cheapest && steam.store !== cheapest.store) {
+      const diff = steam.price - cheapest.price;
+      const diffStr = diff > 0 ? ` (+${formatPrice(diff, currency)})` : '';
+      lines.push(`🎮 *Steam:* ${priceStr}${cutStr}${diffStr}`);
+    } else if (!cheapest || steam.store === cheapest.store) {
+      lines.push(`🎮 *Steam:* ${priceStr}${cutStr} ⭐`);
+    }
+  } else if (cheapest) {
+    lines.push(`🎮 *Steam:* nicht verfügbar`);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Delete a message after a delay
+ */
+export function deleteMessageLater(
+  bot: TelegramBot,
+  chatId: number,
+  messageId: number,
+  delayMs: number = AUTO_DELETE_DELAY_MS
+): void {
+  setTimeout(async () => {
+    try {
+      await bot.deleteMessage(chatId, messageId);
+    } catch {
+      // Message might already be deleted or bot lacks permission - ignore
+    }
+  }, delayMs);
+}
+
+/**
+ * Delete a message immediately
+ */
+export async function deleteMessageNow(
+  bot: TelegramBot,
+  chatId: number,
+  messageId: number
+): Promise<void> {
+  try {
+    await bot.deleteMessage(chatId, messageId);
+  } catch {
+    // Message might already be deleted or bot lacks permission - ignore
+  }
+}
+
 /**
  * Format a price with currency symbol
  */

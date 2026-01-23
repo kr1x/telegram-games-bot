@@ -1,13 +1,15 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { getItadService } from '../../services/itad';
 import { addGame, getGameByItadId, getGameByName } from '../../db/database';
-import { ExpiringMap, escapeMarkdown, validateGameName } from '../../utils';
+import { ExpiringMap, escapeMarkdown, validateGameName, deleteMessageLater, deleteMessageNow } from '../../utils';
 import type { ITADSearchResult } from '../../types';
 
 interface PendingSelection {
   results: ITADSearchResult[];
   chatId: string;
   page: number;
+  selectionMessageId?: number;
+  progressMessageIds: number[];
 }
 
 // Auto-expire pending selections after 5 minutes
@@ -20,13 +22,18 @@ export function registerAddGameCommand(bot: TelegramBot): void {
     const chatIdStr = chatId.toString();
     const userId = msg.from?.id.toString() || 'unknown';
     const rawGameName = match?.[1];
+    const progressMessageIds: number[] = [];
+
+    // Delete user's command message
+    deleteMessageNow(bot, chatId, msg.message_id);
 
     // Validate and sanitize input
     const validation = validateGameName(rawGameName);
     if (!validation.valid) {
-      bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/add_game Elden Ring\``, {
+      const errorMsg = await bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/add_game Elden Ring\``, {
         parse_mode: 'Markdown',
       });
+      deleteMessageLater(bot, chatId, errorMsg.message_id);
       return;
     }
 
@@ -35,32 +42,50 @@ export function registerAddGameCommand(bot: TelegramBot): void {
     try {
       const itadService = getItadService();
 
-      bot.sendMessage(chatId, `🔍 Suche nach "${escapeMarkdown(gameName)}"...`, { parse_mode: 'Markdown' });
+      const searchMsg = await bot.sendMessage(chatId, `🔍 Suche nach "${escapeMarkdown(gameName)}"...`, { parse_mode: 'Markdown' });
+      progressMessageIds.push(searchMsg.message_id);
 
       const searchResults = await itadService.searchGames(gameName);
 
       if (searchResults.length === 0) {
-        bot.sendMessage(chatId, `❌ Kein Spiel mit dem Namen "${gameName}" gefunden.`);
+        // Delete progress messages
+        for (const msgId of progressMessageIds) {
+          await deleteMessageNow(bot, chatId, msgId);
+        }
+        const notFoundMsg = await bot.sendMessage(chatId, `❌ Kein Spiel mit dem Namen "${escapeMarkdown(gameName)}" gefunden.`, { parse_mode: 'Markdown' });
+        deleteMessageLater(bot, chatId, notFoundMsg.message_id);
         return;
       }
 
       if (searchResults.length === 1) {
         const game = searchResults[0];
-        await addGameToWishlist(bot, chatId, chatIdStr, game, userId);
+        await addGameToWishlist(bot, chatId, chatIdStr, game, userId, progressMessageIds);
         return;
       }
 
       // Multiple results - show selection with pagination
+      // Delete search message before showing selection
+      for (const msgId of progressMessageIds) {
+        await deleteMessageNow(bot, chatId, msgId);
+      }
+
+      const selectionMsg = await showGameSelection(bot, chatId, searchResults, 0);
+
       pendingSelections.set(chatId, {
         results: searchResults,
         chatId: chatIdStr,
-        page: 0
+        page: 0,
+        selectionMessageId: selectionMsg?.message_id,
+        progressMessageIds: []
       });
-
-      await showGameSelection(bot, chatId, searchResults, 0);
     } catch (error) {
       console.error('Add game error:', error);
-      bot.sendMessage(chatId, '❌ Fehler bei der Suche. Bitte versuche es später erneut.');
+      // Delete progress messages on error
+      for (const msgId of progressMessageIds) {
+        await deleteMessageNow(bot, chatId, msgId);
+      }
+      const errorMsg = await bot.sendMessage(chatId, '❌ Fehler bei der Suche. Bitte versuche es später erneut.');
+      deleteMessageLater(bot, chatId, errorMsg.message_id);
     }
   });
 
@@ -70,6 +95,7 @@ export function registerAddGameCommand(bot: TelegramBot): void {
     if (!query.message) return;
 
     const chatId = query.message.chat.id;
+    const messageId = query.message.message_id;
     const userId = query.from.id.toString();
     const action = query.data.replace('add_game:', '');
 
@@ -77,26 +103,24 @@ export function registerAddGameCommand(bot: TelegramBot): void {
 
     const pending = pendingSelections.get(chatId);
     if (!pending) {
-      bot.editMessageText('❌ Auswahl abgelaufen. Bitte erneut suchen.', {
+      await bot.editMessageText('❌ Auswahl abgelaufen. Bitte erneut suchen.', {
         chat_id: chatId,
-        message_id: query.message.message_id,
+        message_id: messageId,
       });
+      deleteMessageLater(bot, chatId, messageId);
       return;
     }
 
     if (action === 'cancel') {
       pendingSelections.delete(chatId);
-      bot.editMessageText('Abgebrochen.', {
-        chat_id: chatId,
-        message_id: query.message.message_id,
-      });
+      await deleteMessageNow(bot, chatId, messageId);
       return;
     }
 
     if (action === 'prev') {
       pending.page = Math.max(0, pending.page - 1);
       pendingSelections.set(chatId, pending); // Refresh TTL
-      await updateGameSelection(bot, chatId, query.message.message_id, pending.results, pending.page);
+      await updateGameSelection(bot, chatId, messageId, pending.results, pending.page);
       return;
     }
 
@@ -104,16 +128,17 @@ export function registerAddGameCommand(bot: TelegramBot): void {
       const maxPage = Math.ceil(pending.results.length / RESULTS_PER_PAGE) - 1;
       pending.page = Math.min(maxPage, pending.page + 1);
       pendingSelections.set(chatId, pending); // Refresh TTL
-      await updateGameSelection(bot, chatId, query.message.message_id, pending.results, pending.page);
+      await updateGameSelection(bot, chatId, messageId, pending.results, pending.page);
       return;
     }
 
     const index = parseInt(action, 10);
     if (isNaN(index) || index >= pending.results.length) {
-      bot.editMessageText('❌ Auswahl nicht mehr gültig.', {
+      await bot.editMessageText('❌ Auswahl nicht mehr gültig.', {
         chat_id: chatId,
-        message_id: query.message.message_id,
+        message_id: messageId,
       });
+      deleteMessageLater(bot, chatId, messageId);
       return;
     }
 
@@ -121,12 +146,10 @@ export function registerAddGameCommand(bot: TelegramBot): void {
     const chatIdStr = pending.chatId;
     pendingSelections.delete(chatId);
 
-    bot.editMessageText(`Füge "${selectedGame.title}" hinzu...`, {
-      chat_id: chatId,
-      message_id: query.message.message_id,
-    });
+    // Delete selection message immediately
+    await deleteMessageNow(bot, chatId, messageId);
 
-    await addGameToWishlist(bot, chatId, chatIdStr, selectedGame, userId);
+    await addGameToWishlist(bot, chatId, chatIdStr, selectedGame, userId, []);
   });
 }
 
@@ -135,13 +158,13 @@ async function showGameSelection(
   chatId: number,
   results: ITADSearchResult[],
   page: number
-): Promise<void> {
+): Promise<TelegramBot.Message> {
   const keyboard = buildSelectionKeyboard(results, page);
   const totalPages = Math.ceil(results.length / RESULTS_PER_PAGE);
 
   const message = `*${results.length} Spiele gefunden*\n\nBitte wähle das richtige Spiel aus:\n_(Seite ${page + 1}/${totalPages})_`;
 
-  bot.sendMessage(chatId, message, {
+  return bot.sendMessage(chatId, message, {
     parse_mode: 'Markdown',
     reply_markup: {
       inline_keyboard: keyboard,
@@ -226,28 +249,38 @@ async function addGameToWishlist(
   chatId: number,
   chatIdStr: string,
   game: ITADSearchResult,
-  userId: string
+  userId: string,
+  progressMessageIds: number[]
 ): Promise<void> {
+  // Delete progress messages first
+  for (const msgId of progressMessageIds) {
+    await deleteMessageNow(bot, chatId, msgId);
+  }
+
   try {
     // Check if game already exists in this chat
     const existingByItadId = getGameByItadId(chatIdStr, game.id);
     if (existingByItadId) {
-      bot.sendMessage(chatId, `ℹ️ "${game.title}" ist bereits auf der Wunschliste.`);
+      const msg = await bot.sendMessage(chatId, `ℹ️ "${game.title}" ist bereits auf der Wunschliste.`);
+      deleteMessageLater(bot, chatId, msg.message_id);
       return;
     }
 
     const existingByName = getGameByName(chatIdStr, game.title);
     if (existingByName) {
-      bot.sendMessage(chatId, `ℹ️ "${game.title}" ist bereits auf der Wunschliste.`);
+      const msg = await bot.sendMessage(chatId, `ℹ️ "${game.title}" ist bereits auf der Wunschliste.`);
+      deleteMessageLater(bot, chatId, msg.message_id);
       return;
     }
 
     // Add game to database with chat_id
     const newGame = addGame(chatIdStr, game.title, game.id, null, userId);
 
-    bot.sendMessage(chatId, `✅ "${newGame.name}" wurde zur Wunschliste hinzugefügt!`);
+    const msg = await bot.sendMessage(chatId, `✅ "${newGame.name}" wurde zur Wunschliste hinzugefügt!`);
+    deleteMessageLater(bot, chatId, msg.message_id);
   } catch (error) {
     console.error('Error adding game:', error);
-    bot.sendMessage(chatId, '❌ Fehler beim Hinzufügen des Spiels.');
+    const msg = await bot.sendMessage(chatId, '❌ Fehler beim Hinzufügen des Spiels.');
+    deleteMessageLater(bot, chatId, msg.message_id);
   }
 }

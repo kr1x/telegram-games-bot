@@ -1,6 +1,6 @@
 import TelegramBot from 'node-telegram-bot-api';
 import { removeGame, searchGamesByName } from '../../db/database';
-import { ExpiringMap, validateGameName, escapeMarkdown } from '../../utils';
+import { ExpiringMap, validateGameName, escapeMarkdown, deleteMessageLater, deleteMessageNow } from '../../utils';
 import type { Game } from '../../types';
 
 // Auto-expire pending removals after 5 minutes
@@ -12,12 +12,16 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
     const chatIdStr = chatId.toString();
     const rawGameName = match?.[1];
 
+    // Delete user's command message
+    deleteMessageNow(bot, chatId, msg.message_id);
+
     // Validate and sanitize input
     const validation = validateGameName(rawGameName);
     if (!validation.valid) {
-      bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/remove_game Elden Ring\``, {
+      const errorMsg = await bot.sendMessage(chatId, `❌ ${validation.error}\nBeispiel: \`/remove_game Elden Ring\``, {
         parse_mode: 'Markdown',
       });
+      deleteMessageLater(bot, chatId, errorMsg.message_id);
       return;
     }
 
@@ -28,7 +32,8 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
       const matchingGames = searchGamesByName(chatIdStr, gameName);
 
       if (matchingGames.length === 0) {
-        bot.sendMessage(chatId, `❌ Kein Spiel mit dem Namen "${escapeMarkdown(gameName)}" auf der Wunschliste gefunden.`, { parse_mode: 'Markdown' });
+        const notFoundMsg = await bot.sendMessage(chatId, `❌ Kein Spiel mit dem Namen "${escapeMarkdown(gameName)}" auf der Wunschliste gefunden.`, { parse_mode: 'Markdown' });
+        deleteMessageLater(bot, chatId, notFoundMsg.message_id);
         return;
       }
 
@@ -37,9 +42,11 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
         const removed = removeGame(game.id);
 
         if (removed) {
-          bot.sendMessage(chatId, `✅ "${game.name}" wurde von der Wunschliste entfernt.`);
+          const successMsg = await bot.sendMessage(chatId, `✅ "${game.name}" wurde von der Wunschliste entfernt.`);
+          deleteMessageLater(bot, chatId, successMsg.message_id);
         } else {
-          bot.sendMessage(chatId, '❌ Fehler beim Entfernen des Spiels.');
+          const errorMsg = await bot.sendMessage(chatId, '❌ Fehler beim Entfernen des Spiels.');
+          deleteMessageLater(bot, chatId, errorMsg.message_id);
         }
         return;
       }
@@ -61,14 +68,15 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
         },
       ]);
 
-      bot.sendMessage(chatId, 'Mehrere Spiele gefunden. Welches möchtest du entfernen?', {
+      await bot.sendMessage(chatId, 'Mehrere Spiele gefunden. Welches möchtest du entfernen?', {
         reply_markup: {
           inline_keyboard: keyboard,
         },
       });
     } catch (error) {
       console.error('Remove game error:', error);
-      bot.sendMessage(chatId, '❌ Fehler beim Entfernen. Bitte versuche es später erneut.');
+      const errorMsg = await bot.sendMessage(chatId, '❌ Fehler beim Entfernen. Bitte versuche es später erneut.');
+      deleteMessageLater(bot, chatId, errorMsg.message_id);
     }
   });
 
@@ -78,16 +86,14 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
     if (!query.message) return;
 
     const chatId = query.message.chat.id;
+    const messageId = query.message.message_id;
     const action = query.data.replace('remove_game:', '');
 
     bot.answerCallbackQuery(query.id);
 
     if (action === 'cancel') {
       pendingRemovals.delete(chatId);
-      bot.editMessageText('Abgebrochen.', {
-        chat_id: chatId,
-        message_id: query.message.message_id,
-      });
+      await deleteMessageNow(bot, chatId, messageId);
       return;
     }
 
@@ -95,10 +101,11 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
     const matchingGames = pendingRemovals.get(chatId);
 
     if (!matchingGames || index >= matchingGames.length) {
-      bot.editMessageText('❌ Auswahl abgelaufen. Bitte erneut suchen.', {
+      await bot.editMessageText('❌ Auswahl abgelaufen. Bitte erneut suchen.', {
         chat_id: chatId,
-        message_id: query.message.message_id,
+        message_id: messageId,
       });
+      deleteMessageLater(bot, chatId, messageId);
       return;
     }
 
@@ -108,15 +115,17 @@ export function registerRemoveGameCommand(bot: TelegramBot): void {
     const removed = removeGame(selectedGame.id);
 
     if (removed) {
-      bot.editMessageText(`✅ "${selectedGame.name}" wurde von der Wunschliste entfernt.`, {
+      await bot.editMessageText(`✅ "${selectedGame.name}" wurde von der Wunschliste entfernt.`, {
         chat_id: chatId,
-        message_id: query.message.message_id,
+        message_id: messageId,
       });
+      deleteMessageLater(bot, chatId, messageId);
     } else {
-      bot.editMessageText('❌ Fehler beim Entfernen des Spiels.', {
+      await bot.editMessageText('❌ Fehler beim Entfernen des Spiels.', {
         chat_id: chatId,
-        message_id: query.message.message_id,
+        message_id: messageId,
       });
+      deleteMessageLater(bot, chatId, messageId);
     }
   });
 }
