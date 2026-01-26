@@ -13,6 +13,10 @@ import type { Game, PriceInfo, PriceChange, GamePriceChangeResult } from '../typ
 
 const DELAY_BETWEEN_GAMES_MS = 2000;
 
+function timestamp(): string {
+  return new Date().toISOString();
+}
+
 export async function checkPricesForGame(game: Game): Promise<GamePriceChangeResult> {
   const changes: PriceChange[] = [];
   let allPrices: PriceInfo[] = [];
@@ -29,7 +33,7 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
     }
 
     if (allPrices.length === 0) {
-      console.log(`No prices found for ${game.name}`);
+      console.log(`[${timestamp()}] No prices found for ${game.name}`);
       return { changes, currentCheapest: null, currentSteam: null };
     }
 
@@ -47,12 +51,12 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
 
     // Check if cheapest price changed
     if (currentCheapest) {
-      const cheapestChanged = tracking === null ||
+      const cheapestChanged = !tracking ||
         tracking.cheapest_price === null ||
         tracking.cheapest_price !== currentCheapest.price ||
         tracking.cheapest_store !== currentCheapest.store;
 
-      if (cheapestChanged && tracking !== null && tracking.cheapest_price !== null) {
+      if (cheapestChanged && tracking && tracking.cheapest_price !== null) {
         changes.push({
           game,
           type: 'cheapest',
@@ -68,11 +72,11 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
 
     // Check if Steam price changed
     if (currentSteam) {
-      const steamChanged = tracking === null ||
+      const steamChanged = !tracking ||
         tracking.steam_price === null ||
         tracking.steam_price !== currentSteam.price;
 
-      if (steamChanged && tracking !== null && tracking.steam_price !== null) {
+      if (steamChanged && tracking && tracking.steam_price !== null) {
         changes.push({
           game,
           type: 'steam',
@@ -94,7 +98,7 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
     );
 
   } catch (error) {
-    console.error(`Error checking prices for ${game.name}:`, error);
+    console.error(`[${timestamp()}] Error checking prices for ${game.name}:`, error);
   }
 
   return {
@@ -112,14 +116,14 @@ interface GameChangeWithPrices {
 }
 
 export async function checkAllPrices(): Promise<Map<string, GameChangeWithPrices[]>> {
-  console.log('Starting price check...');
+  console.log(`[${timestamp()}] Starting price check...`);
 
   const games = getAllGames();
   const changesByChat = new Map<string, GameChangeWithPrices[]>();
 
   for (let i = 0; i < games.length; i++) {
     const game = games[i];
-    console.log(`Checking prices for ${game.name} (${i + 1}/${games.length})`);
+    console.log(`[${timestamp()}] Checking prices for ${game.name} (${i + 1}/${games.length})`);
 
     const result = await checkPricesForGame(game);
 
@@ -140,7 +144,7 @@ export async function checkAllPrices(): Promise<Map<string, GameChangeWithPrices
     }
   }
 
-  console.log(`Price check completed. Found changes in ${changesByChat.size} chats.`);
+  console.log(`[${timestamp()}] Price check completed. Found changes in ${changesByChat.size} chats.`);
   return changesByChat;
 }
 
@@ -217,7 +221,7 @@ export function formatPriceChangeMessage(gameChangesWithPrices: GameChangeWithPr
 async function sendMessageToChat(chatId: string, message: string): Promise<void> {
   const bot = getBot();
   if (!bot) {
-    console.error('Bot not initialized');
+    console.error(`[${timestamp()}] Bot not initialized`);
     return;
   }
 
@@ -232,7 +236,7 @@ async function sendMessageToChat(chatId: string, message: string): Promise<void>
       });
     }
   } catch (error) {
-    console.error(`Error sending message to chat ${chatId}:`, error);
+    console.error(`[${timestamp()}] Error sending message to chat ${chatId}:`, error);
   }
 }
 
@@ -258,25 +262,25 @@ function buildCronExpression(intervalHours: number): string {
 
 export function startPriceChecker(intervalHours: number = 1): void {
   if (cronJob) {
-    console.log('Price checker already running');
+    console.log(`[${timestamp()}] Price checker already running`);
     return;
   }
 
   // Validate interval
   if (!Number.isFinite(intervalHours) || intervalHours < 1) {
-    console.warn(`Invalid interval ${intervalHours}, defaulting to 1 hour`);
+    console.warn(`[${timestamp()}] Invalid interval ${intervalHours}, defaulting to 1 hour`);
     intervalHours = 1;
   }
 
   if (intervalHours > 24) {
-    console.warn(`Interval ${intervalHours} exceeds 24 hours, clamping to 24`);
+    console.warn(`[${timestamp()}] Interval ${intervalHours} exceeds 24 hours, clamping to 24`);
     intervalHours = 24;
   }
 
   const cronExpression = buildCronExpression(intervalHours);
 
   cronJob = cron.schedule(cronExpression, async () => {
-    console.log(`Running scheduled price check at ${new Date().toISOString()}`);
+    console.log(`[${timestamp()}] Running scheduled price check`);
 
     try {
       const changesByChat = await checkAllPrices();
@@ -288,24 +292,24 @@ export function startPriceChecker(intervalHours: number = 1): void {
         }
       }
     } catch (error) {
-      console.error('Error in scheduled price check:', error);
+      console.error(`[${timestamp()}] Error in scheduled price check:`, error);
     }
   });
 
   const displayInterval = intervalHours === 24 ? 'once daily' : `every ${Math.floor(intervalHours)} hour(s)`;
-  console.log(`Price checker started. Running ${displayInterval}.`);
+  console.log(`[${timestamp()}] Price checker started. Running ${displayInterval}.`);
 }
 
 export function stopPriceChecker(): void {
   if (cronJob) {
     cronJob.stop();
     cronJob = null;
-    console.log('Price checker stopped');
+    console.log(`[${timestamp()}] Price checker stopped`);
   }
 }
 
 export async function runManualPriceCheck(): Promise<void> {
-  console.log('Running manual price check...');
+  console.log(`[${timestamp()}] Running manual price check...`);
 
   try {
     const changesByChat = await checkAllPrices();
@@ -315,15 +319,15 @@ export async function runManualPriceCheck(): Promise<void> {
         const message = formatPriceChangeMessage(gameChanges);
         await sendMessageToChat(chatId, message);
         const totalChanges = gameChanges.reduce((sum, gc) => sum + gc.changes.length, 0);
-        console.log(`Sent notification to chat ${chatId} for ${totalChanges} price changes`);
+        console.log(`[${timestamp()}] Sent notification to chat ${chatId} for ${totalChanges} price changes`);
       }
     }
 
     if (changesByChat.size === 0) {
-      console.log('No price changes found');
+      console.log(`[${timestamp()}] No price changes found`);
     }
   } catch (error) {
-    console.error('Error in manual price check:', error);
+    console.error(`[${timestamp()}] Error in manual price check:`, error);
     throw error;
   }
 }
