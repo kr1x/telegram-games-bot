@@ -6,6 +6,7 @@ import {
   addPrice,
   getGameTracking,
   upsertGameTracking,
+  updateNotifiedPrices,
 } from '../db/database';
 import { getBot } from '../bot/bot';
 import { formatPrice, escapeMarkdown, sleep, splitMessage, getSteamPrice, getCheapestPrice } from '../utils';
@@ -49,18 +50,17 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
     // Get last tracked prices
     const tracking = getGameTracking(game.id);
 
-    // Check if cheapest price changed
+    // Check if cheapest price changed by >= 1€ compared to last notified price
     if (currentCheapest) {
       const cheapestChanged = !tracking ||
-        tracking.cheapest_price === null ||
-        tracking.cheapest_price !== currentCheapest.price ||
-        tracking.cheapest_store !== currentCheapest.store;
+        tracking.notified_cheapest_price === null ||
+        Math.abs(tracking.notified_cheapest_price - currentCheapest.price) >= 1.0;
 
-      if (cheapestChanged && tracking && tracking.cheapest_price !== null) {
+      if (cheapestChanged && tracking && tracking.notified_cheapest_price !== null) {
         changes.push({
           game,
           type: 'cheapest',
-          oldPrice: tracking.cheapest_price,
+          oldPrice: tracking.notified_cheapest_price,
           newPrice: currentCheapest.price,
           oldStore: tracking.cheapest_store || undefined,
           newStore: currentCheapest.store,
@@ -70,17 +70,17 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
       }
     }
 
-    // Check if Steam price changed
+    // Check if Steam price changed by >= 1€ compared to last notified price
     if (currentSteam) {
       const steamChanged = !tracking ||
-        tracking.steam_price === null ||
-        tracking.steam_price !== currentSteam.price;
+        tracking.notified_steam_price === null ||
+        Math.abs(tracking.notified_steam_price - currentSteam.price) >= 1.0;
 
-      if (steamChanged && tracking && tracking.steam_price !== null) {
+      if (steamChanged && tracking && tracking.notified_steam_price !== null) {
         changes.push({
           game,
           type: 'steam',
-          oldPrice: tracking.steam_price,
+          oldPrice: tracking.notified_steam_price,
           newPrice: currentSteam.price,
           newStore: currentSteam.store,
           currency: currentSteam.currency,
@@ -89,13 +89,22 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
       }
     }
 
-    // Update tracking with current values
+    // Always update tracking with current values
     upsertGameTracking(
       game.id,
       currentCheapest?.price ?? null,
       currentCheapest?.store ?? null,
       currentSteam?.price ?? null
     );
+
+    // Update notified prices only when notification is sent or on first check
+    if (changes.length > 0 || !tracking) {
+      updateNotifiedPrices(
+        game.id,
+        currentCheapest?.price ?? null,
+        currentSteam?.price ?? null
+      );
+    }
 
   } catch (error) {
     console.error(`[${timestamp()}] Error checking prices for ${game.name}:`, error);

@@ -60,5 +60,14 @@ export function runMigrations(db: Database.Database): void {
     )
   `);
 
+  // Add notified price columns (tracks the price at which the user was last notified)
+  const trackingColumns = db.prepare(
+    `SELECT name FROM pragma_table_info('game_price_tracking') WHERE name = 'notified_cheapest_price'`
+  ).get();
+  if (!trackingColumns) {
+    db.exec(`ALTER TABLE game_price_tracking ADD COLUMN notified_cheapest_price REAL`);
+    db.exec(`ALTER TABLE game_price_tracking ADD COLUMN notified_steam_price REAL`);
+  }
+
   console.log('Database migrations completed successfully');
 }

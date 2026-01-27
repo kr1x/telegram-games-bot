@@ -48,6 +48,8 @@ export interface GamePriceTracking {
   cheapest_price: number | null;
   cheapest_store: string | null;
   steam_price: number | null;
+  notified_cheapest_price: number | null;
+  notified_steam_price: number | null;
 }
 
 export interface PriceChange {

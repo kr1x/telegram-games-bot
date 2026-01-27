@@ -191,3 +191,17 @@ export function upsertGameTracking(
   `);
   stmt.run(gameId, cheapestPrice, cheapestStore, steamPrice);
 }
+
+export function updateNotifiedPrices(
+  gameId: number,
+  cheapestPrice: number | null,
+  steamPrice: number | null
+): void {
+  const database = getDatabase();
+  const stmt = database.prepare(`
+    UPDATE game_price_tracking
+    SET notified_cheapest_price = ?, notified_steam_price = ?
+    WHERE game_id = ?
+  `);
+  stmt.run(cheapestPrice, steamPrice, gameId);
+}
