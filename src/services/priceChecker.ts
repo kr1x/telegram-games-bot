@@ -50,42 +50,49 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
     // Get last tracked prices
     const tracking = getGameTracking(game.id);
 
+    // Track if we need to initialize notified prices (first time seeing a price)
+    let needsNotifiedPriceInit = false;
+
     // Check if cheapest price changed by >= 1€ compared to last notified price
     if (currentCheapest) {
-      const cheapestChanged = !tracking ||
-        tracking.notified_cheapest_price === null ||
-        Math.abs(tracking.notified_cheapest_price - currentCheapest.price) >= 1.0;
-
-      if (cheapestChanged && tracking && tracking.notified_cheapest_price !== null) {
-        changes.push({
-          game,
-          type: 'cheapest',
-          oldPrice: tracking.notified_cheapest_price,
-          newPrice: currentCheapest.price,
-          oldStore: tracking.cheapest_store || undefined,
-          newStore: currentCheapest.store,
-          currency: currentCheapest.currency,
-          url: currentCheapest.url,
-        });
+      if (tracking && tracking.notified_cheapest_price !== null) {
+        // We have a previous notified price - check if it changed significantly
+        if (Math.abs(tracking.notified_cheapest_price - currentCheapest.price) >= 1.0) {
+          changes.push({
+            game,
+            type: 'cheapest',
+            oldPrice: tracking.notified_cheapest_price,
+            newPrice: currentCheapest.price,
+            oldStore: tracking.cheapest_store || undefined,
+            newStore: currentCheapest.store,
+            currency: currentCheapest.currency,
+            url: currentCheapest.url,
+          });
+        }
+      } else {
+        // No notified price yet - initialize it without notification
+        needsNotifiedPriceInit = true;
       }
     }
 
     // Check if Steam price changed by >= 1€ compared to last notified price
     if (currentSteam) {
-      const steamChanged = !tracking ||
-        tracking.notified_steam_price === null ||
-        Math.abs(tracking.notified_steam_price - currentSteam.price) >= 1.0;
-
-      if (steamChanged && tracking && tracking.notified_steam_price !== null) {
-        changes.push({
-          game,
-          type: 'steam',
-          oldPrice: tracking.notified_steam_price,
-          newPrice: currentSteam.price,
-          newStore: currentSteam.store,
-          currency: currentSteam.currency,
-          url: currentSteam.url,
-        });
+      if (tracking && tracking.notified_steam_price !== null) {
+        // We have a previous notified price - check if it changed significantly
+        if (Math.abs(tracking.notified_steam_price - currentSteam.price) >= 1.0) {
+          changes.push({
+            game,
+            type: 'steam',
+            oldPrice: tracking.notified_steam_price,
+            newPrice: currentSteam.price,
+            newStore: currentSteam.store,
+            currency: currentSteam.currency,
+            url: currentSteam.url,
+          });
+        }
+      } else {
+        // No notified price yet - initialize it without notification
+        needsNotifiedPriceInit = true;
       }
     }
 
@@ -97,8 +104,11 @@ export async function checkPricesForGame(game: Game): Promise<GamePriceChangeRes
       currentSteam?.price ?? null
     );
 
-    // Update notified prices only when notification is sent or on first check
-    if (changes.length > 0 || !tracking) {
+    // Update notified prices when:
+    // 1. Notification is sent (changes.length > 0)
+    // 2. First check (!tracking)
+    // 3. Notified prices need initialization (were NULL but we have prices now)
+    if (changes.length > 0 || !tracking || needsNotifiedPriceInit) {
       updateNotifiedPrices(
         game.id,
         currentCheapest?.price ?? null,
