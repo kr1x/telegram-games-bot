@@ -6,10 +6,9 @@ set -e
 # =============================================================================
 
 # Configuration - adjust these values
-PI_USER="cschuhbaum"
-PI_HOST="pi.local"  # e.g., "192.168.1.100" or "raspberrypi.local"
-PI_PATH="~/telegram-games-bot"
-PM2_APP_NAME="games-bot"
+PI_USER="kr1x"
+PI_HOST="gimli.local"  # e.g., "192.168.1.100" or "raspberrypi.local"
+PI_PATH="~/dev/telegram-games-bot"
 
 # Colors for output
 RED='\033[0;31m'
@@ -54,21 +53,14 @@ echo ""
 check_config
 
 # Parse arguments
-SKIP_BUILD=false
-SKIP_INSTALL=false
-
 while [[ "$#" -gt 0 ]]; do
     case $1 in
-        --skip-build) SKIP_BUILD=true ;;
-        --skip-install) SKIP_INSTALL=true ;;
         --host) PI_HOST="$2"; shift ;;
         -h|--help)
             echo "Usage: ./deploy.sh [options]"
             echo ""
             echo "Options:"
             echo "  --host <ip>      Raspberry Pi IP/hostname"
-            echo "  --skip-build     Skip npm run build on Pi"
-            echo "  --skip-install   Skip npm install on Pi"
             echo "  -h, --help       Show this help"
             exit 0
             ;;
@@ -80,18 +72,13 @@ done
 echo "Target: ${PI_USER}@${PI_HOST}:${PI_PATH}"
 echo ""
 
-# Step 1: Build locally
-if [[ "$SKIP_BUILD" == false ]]; then
-    print_step "Building locally..."
-    npm run build
-    echo ""
-fi
-
-# Step 2: Sync files (including dist)
+# Step 1: Sync files to Pi
 print_step "Syncing files to Raspberry Pi..."
 
 rsync -avz --delete \
     --exclude 'node_modules' \
+    --exclude 'dist' \
+    --exclude 'data' \
     --exclude '.env' \
     --exclude 'games.db' \
     --exclude 'games.db-wal' \
@@ -102,29 +89,18 @@ rsync -avz --delete \
 
 echo ""
 
-# SSH command prefix to load nvm
-SSH_CMD="source ~/.nvm/nvm.sh && cd ${PI_PATH}"
+# Step 2: Build and restart via Docker Compose
+print_step "Building and restarting Docker container..."
 
-# Step 3: Install dependencies (if not skipped)
-if [[ "$SKIP_INSTALL" == false ]]; then
-    print_step "Installing dependencies on Raspberry Pi..."
-    ssh "${PI_USER}@${PI_HOST}" "${SSH_CMD} && npm install --production"
-    echo ""
-fi
-
-# Step 4: Restart PM2
-print_step "Restarting PM2 process..."
-
-# Check if PM2 process exists, create or restart accordingly
-ssh "${PI_USER}@${PI_HOST}" "${SSH_CMD} && (pm2 describe ${PM2_APP_NAME} > /dev/null 2>&1 && pm2 restart ${PM2_APP_NAME}) || pm2 start dist/index.js --name ${PM2_APP_NAME}"
+ssh "${PI_USER}@${PI_HOST}" "cd ${PI_PATH} && docker compose up -d --build"
 
 echo ""
 
-# Step 5: Show status
+# Step 3: Show status
 print_step "Deployment complete! Current status:"
 echo ""
-ssh "${PI_USER}@${PI_HOST}" "source ~/.nvm/nvm.sh && pm2 status ${PM2_APP_NAME}"
+ssh "${PI_USER}@${PI_HOST}" "cd ${PI_PATH} && docker compose ps"
 
 echo ""
-echo -e "${GREEN}Done!${NC} View logs with: ssh ${PI_USER}@${PI_HOST} 'pm2 logs ${PM2_APP_NAME}'"
+echo -e "${GREEN}Done!${NC} View logs with: ssh ${PI_USER}@${PI_HOST} 'cd ${PI_PATH} && docker compose logs -f'"
 echo ""

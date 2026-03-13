@@ -4,7 +4,7 @@ import { runMigrations } from './migrations';
 import { escapeSqlLike } from '../utils';
 import type { Game, GamePriceTracking, LastPrice, Price } from '../types';
 
-const DB_PATH = path.join(process.cwd(), 'games.db');
+const DB_PATH = path.join(process.env.DB_DIR || process.cwd(), 'games.db');
 
 let db: Database.Database | null = null;
 
