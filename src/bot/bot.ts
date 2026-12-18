@@ -12,7 +12,15 @@ export function createBot(token: string): TelegramBot {
     return bot;
   }
 
-  bot = new TelegramBot(token, { polling: true });
+  bot = new TelegramBot(token, {
+    polling: {
+      autoStart: true,
+      params: {
+        timeout: 10,
+      },
+      interval: 2000,
+    },
+  });
 
   // Register all command handlers
   registerHelpCommand(bot);
